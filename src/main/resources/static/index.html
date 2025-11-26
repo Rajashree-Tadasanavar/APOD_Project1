@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>NASA APOD Explorer</title>
+  <style>
+    /* Simple, responsive, modern-ish UI */
+    :root{
+      --bg: #f6f8fb;
+      --card: #ffffff;
+      --muted: #6b7280;
+      --accent: #0b5cff;
+      --shadow: 0 6px 18px rgba(15, 23, 42, 0.08);
+      --radius: 12px;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+    }
+    html,body{height:100%;margin:0;background:var(--bg);color:#0f172a}
+    .container{max-width:1100px;margin:28px auto;padding:18px;}
+    header{display:flex;gap:18px;align-items:center;justify-content:space-between;flex-wrap:wrap;}
+    h1{margin:0;font-size:20px;}
+    .controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
+    button,input[type="date"],select{
+      border:1px solid #e6e9ef;background:var(--card);padding:8px 12px;border-radius:8px;font-size:14px;
+    }
+    button{cursor:pointer}
+    .grid{display:grid;grid-template-columns:1fr 360px;gap:18px;margin-top:18px;}
+    .left{min-height:300px;}
+    .card{background:var(--card);padding:14px;border-radius:var(--radius);box-shadow:var(--shadow);}
+    /* Today card */
+    .today {display:flex;flex-direction:column;gap:12px;}
+    .today img{width:100%;height:auto;border-radius:10px;object-fit:cover;max-height:420px;}
+    .meta{display:flex;gap:8px;align-items:center;justify-content:space-between;}
+    .meta .muted{color:var(--muted);font-size:13px;}
+    /* Gallery */
+    .gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;margin-top:12px}
+    .thumb{border-radius:8px;overflow:hidden;background:#eee;cursor:pointer;display:flex;flex-direction:column}
+    .thumb img{width:100%;height:110px;object-fit:cover;display:block}
+    .thumb .t{padding:8px;font-size:13px;line-height:1.2;color:#0f172a}
+    /* Right panel */
+    .right .card{position:sticky;top:18px;}
+    .details img{width:100%;height:auto;border-radius:8px;display:block}
+    /* Modal */
+    .modal-backdrop{position:fixed;inset:0;background:rgba(3,7,18,0.6);display:flex;align-items:center;justify-content:center;z-index:50}
+    .modal{width:min(900px,96%);max-height:92vh;overflow:auto;background:var(--card);padding:18px;border-radius:12px;box-shadow:var(--shadow)}
+    .modal .close{float:right;border:none;background:transparent;font-size:20px;cursor:pointer}
+    /* Responsive */
+    @media (max-width:900px){
+      .grid{grid-template-columns:1fr}
+      .right{order:2}
+    }
+    footer{margin-top:18px;color:var(--muted);font-size:13px}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>NASA APOD Explorer</h1>
+      <div class="controls">
+        <button id="todayBtn">Today's APOD</button>
+        <input id="apodDate" type="date" />
+        <button id="fetchDateBtn">Fetch by Date</button>
+        <label for="recentCount" style="display:flex;align-items:center;gap:8px;margin-left:8px;color:var(--muted);font-size:13px">
+          Recent:
+          <select id="recentCount">
+            <option value="6">6</option>
+            <option value="12" selected>12</option>
+            <option value="24">24</option>
+          </select>
+        </label>
+        <button id="refreshGallery">Refresh</button>
+      </div>
+    </header>
+
+    <div class="grid">
+      <div class="left">
+        <section class="card today" id="todayCard" aria-live="polite">
+          <div id="todayContent">
+            <h2 id="todayTitle">Click "Today's APOD" or choose a date</h2>
+            <div class="meta">
+              <div class="muted" id="todayDate"></div>
+              <div class="muted" id="todayCopyright"></div>
+            </div>
+            <img id="todayImg" src="" alt="" style="display:none;">
+            <p id="todayExplanation" style="white-space:pre-wrap;color:var(--muted)"></p>
+          </div>
+        </section>
+
+        <section class="card" style="margin-top:14px;">
+          <h3 style="margin:0 0 8px 0">Gallery</h3>
+          <div id="gallery" class="gallery" aria-live="polite">
+            <!-- thumbnails will be injected here -->
+          </div>
+        </section>
+      </div>
+
+      <aside class="right">
+        <section class="card details" id="detailCard">
+          <h3 style="margin-top:0">Details</h3>
+          <div id="detailPlaceholder" class="muted">Select an image from the gallery or fetch today's APOD.</div>
+          <div id="detailContent" style="display:none">
+            <img id="detailImg" src="" alt="">
+            <h4 id="detailTitle"></h4>
+            <div class="muted" id="detailDate"></div>
+            <p id="detailExplanation" style="white-space:pre-wrap;color:var(--muted)"></p>
+            <p class="muted" id="detailCopyright"></p>
+          </div>
+        </section>
+      </aside>
+    </div>
+
+    <footer>
+      <div>UI expects a local web service with the following endpoints (examples):</div>
+      <ul>
+        <li><code>GET /api/apod/today</code> → returns today's APOD JSON.</li>
+        <li><code>GET /api/apod/by-date?date=YYYY-MM-DD</code> → returns APOD for given date.</li>
+        <li><code>GET /api/apod/recent?count=N</code> → returns array of recent APODs (most recent first).</li>
+      </ul>
+      <div>Each APOD JSON object must contain at least:
+        <pre style="display:inline">{"date":"2025-11-26","title":"...","explanation":"...","url":"https://...jpg","media_type":"image","copyright":"...?"}</pre>
+      </div>
+      <div style="margin-top:8px;color:var(--muted)">Backend must implement caching, secure API key storage, and CORS for this UI to run locally or serve this file from the same server.</div>
+    </footer>
+  </div>
+
+  <!-- Modal container (created dynamically) -->
+  <div id="modalRoot" style="display:none;"></div>
+
+  <script>
+    // Helper: call backend endpoints (same-origin assumed; change baseURL if needed)
+    const baseURL = ''; // empty => use same origin; or set to 'http://localhost:8084' if serving separately
+    // Example: const baseURL = 'http://localhost:8084';
+
+    // DOM refs
+    const todayBtn = document.getElementById('todayBtn');
+    const fetchDateBtn = document.getElementById('fetchDateBtn');
+    const dateInput = document.getElementById('apodDate');
+    const todayTitle = document.getElementById('todayTitle');
+    const todayDate = document.getElementById('todayDate');
+    const todayCopyright = document.getElementById('todayCopyright');
+    const todayImg = document.getElementById('todayImg');
+    const todayExplanation = document.getElementById('todayExplanation');
+    const gallery = document.getElementById('gallery');
+    const recentCount = document.getElementById('recentCount');
+    const refreshGallery = document.getElementById('refreshGallery');
+    const detailPlaceholder = document.getElementById('detailPlaceholder');
+    const detailContent = document.getElementById('detailContent');
+    const detailImg = document.getElementById('detailImg');
+    const detailTitle = document.getElementById('detailTitle');
+    const detailDate = document.getElementById('detailDate');
+    const detailExplanation = document.getElementById('detailExplanation');
+    const detailCopyright = document.getElementById('detailCopyright');
+    const modalRoot = document.getElementById('modalRoot');
+
+    // Utility: safe fetch wrapper that checks for error field
+    async function apiGet(path) {
+      try {
+        const res = await fetch(baseURL + path, {cache: 'no-store'});
+        const data = await res.json();
+        // backend may return {error: "..."} on problems
+        if (data && data.error) throw new Error(data.error);
+        return data;
+      } catch (err) {
+        console.error('API error', err);
+        throw err;
+      }
+    }
+
+    // Display functions
+    function showToday(apod) {
+      todayTitle.textContent = apod.title || 'Untitled';
+      todayDate.textContent = apod.date || '';
+      todayCopyright.textContent = apod.copyright ? `© ${apod.copyright}` : '';
+      if (apod.media_type === 'image' && apod.url) {
+        todayImg.src = apod.url;
+        todayImg.style.display = 'block';
+        todayImg.alt = apod.title || 'APOD image';
+      } else {
+        todayImg.style.display = 'none';
+      }
+      todayExplanation.textContent = apod.explanation || '';
+      // Also populate details panel
+      populateDetailPanel(apod);
+    }
+
+    function populateDetailPanel(apod) {
+      detailPlaceholder.style.display = 'none';
+      detailContent.style.display = 'block';
+      detailImg.src = apod.url || '';
+      detailImg.alt = apod.title || 'APOD detail';
+      detailTitle.textContent = apod.title || '';
+      detailDate.textContent = apod.date || '';
+      detailExplanation.textContent = apod.explanation || '';
+      detailCopyright.textContent = apod.copyright ? `© ${apod.copyright}` : '';
+    }
+
+    function clearDetailPanel() {
+      detailPlaceholder.style.display = 'block';
+      detailContent.style.display = 'none';
+    }
+
+    // Gallery rendering
+    function renderGallery(items) {
+      gallery.innerHTML = '';
+      if (!Array.isArray(items) || items.length === 0) {
+        gallery.innerHTML = '<div class="muted">No recent items available.</div>';
+        return;
+      }
+      items.forEach(item => {
+        // Only show images in gallery; skip videos (or show placeholder)
+        const thumb = document.createElement('div');
+        thumb.className = 'thumb';
+        thumb.setAttribute('role','button');
+        thumb.setAttribute('tabindex','0');
+        thumb.setAttribute('aria-label', (item.title || 'APOD thumbnail') + ' ' + (item.date || ''));
+        const img = document.createElement('img');
+        img.alt = item.title || 'APOD thumbnail';
+        img.src = item.media_type === 'image' && item.url ? item.url : '';
+        const t = document.createElement('div');
+        t.className = 't';
+        t.textContent = (item.title ? item.title : '(no title)') + (item.date ? ' — ' + item.date : '');
+        thumb.appendChild(img);
+        thumb.appendChild(t);
+        // click => open detail
+        thumb.addEventListener('click', () => openModal(item));
+        thumb.addEventListener('keydown', (e) => { if (e.key === 'Enter') openModal(item); });
+        gallery.appendChild(thumb);
+      });
+    }
+
+    // Modal for large view + details
+    function openModal(item) {
+      modalRoot.innerHTML = ''; // reset
+      modalRoot.style.display = 'block';
+      const backdrop = document.createElement('div');
+      backdrop.className = 'modal-backdrop';
+      const m = document.createElement('div');
+      m.className = 'modal';
+      // close button
+      const closeBtn = document.createElement('button');
+      closeBtn.className = 'close';
+      closeBtn.innerHTML = '&times;';
+      closeBtn.addEventListener('click', closeModal);
+      m.appendChild(closeBtn);
+
+      // content
+      const main = document.createElement('div');
+      if (item.media_type === 'image') {
+        const im = document.createElement('img');
+        im.src = item.url || '';
+        im.alt = item.title || '';
+        im.style.maxWidth = '100%';
+        im.style.borderRadius = '8px';
+        main.appendChild(im);
+      } else {
+        // if video, embed iframe when available
+        const p = document.createElement('div');
+        p.textContent = 'Media is not an image. Open in new tab.';
+        main.appendChild(p);
+      }
+      const h = document.createElement('h3');
+      h.textContent = item.title || '';
+      const d = document.createElement('div');
+      d.textContent = item.date || '';
+      d.className = 'muted';
+      const ex = document.createElement('p');
+      ex.style.whiteSpace = 'pre-wrap';
+      ex.style.color = 'var(--muted)';
+      ex.textContent = item.explanation || '';
+      const cr = document.createElement('div');
+      cr.className = 'muted';
+      cr.textContent = item.copyright ? '© ' + item.copyright : '';
+      m.appendChild(main);
+      m.appendChild(h);
+      m.appendChild(d);
+      m.appendChild(ex);
+      m.appendChild(cr);
+
+      backdrop.appendChild(m);
+      modalRoot.appendChild(backdrop);
+
+      // close on outside click
+      backdrop.addEventListener('click', (e) => { if (e.target === backdrop) closeModal(); });
+      // close on Esc
+      document.addEventListener('keydown', escListener);
+    }
+    function closeModal() {
+      modalRoot.innerHTML = '';
+      modalRoot.style.display = 'none';
+      document.removeEventListener('keydown', escListener);
+    }
+    function escListener(e) { if (e.key === 'Escape') closeModal(); }
+
+    // Action handlers
+    todayBtn.addEventListener('click', async () => {
+      try {
+        const apod = await apiGet(baseURL + '/api/apod/today');
+        showToday(apod);
+      } catch (err) {
+        todayTitle.textContent = 'Error: ' + (err.message || 'Failed to fetch today');
+        todayImg.style.display = 'none';
+        todayExplanation.textContent = '';
+      }
+    });
+
+    fetchDateBtn.addEventListener('click', async () => {
+      const d = dateInput.value;
+      if (!d) { alert('Please select a date'); return; }
+      try {
+        const apod = await apiGet(baseURL + `/api/apod/by-date?date=${encodeURIComponent(d)}`);
+        showToday(apod);
+      } catch (err) {
+        todayTitle.textContent = 'No APOD for selected date or error.';
+        todayImg.style.display = 'none';
+        todayExplanation.textContent = '';
+      }
+    });
+
+    async function loadGallery() {
+      try {
+        const count = Number(recentCount.value) || 12;
+        // request recent N items
+        const items = await apiGet(baseURL + `/api/apod/recent?count=${count}`);
+        renderGallery(items);
+      } catch (err) {
+        gallery.innerHTML = `<div class="muted">Failed to load gallery. ${err.message || ''}</div>`;
+      }
+    }
+
+    // refresh button
+    refreshGallery.addEventListener('click', loadGallery);
+
+    // initial load
+    (async function init() {
+      // set default date to today for convenience
+      dateInput.valueAsDate = new Date();
+      try {
+        // Load gallery and today's APOD concurrently
+        await Promise.all([
+          loadGallery(),
+          // optionally auto-load today's APOD on start:
+          // apiGet(baseURL + '/api/apod/today').then(showToday).catch(()=>{})
+        ]);
+      } catch (e) {
+        // ignore - handled inside functions
+      }
+    })();
+
+    // Accessibility: prevent double fetches by disabling buttons while request in flight
+    // (lightweight example—applies only to the fetch events above if you add set/disabling)
+  </script>
+</body>
+</html>
